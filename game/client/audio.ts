@@ -136,6 +136,9 @@ export class GameAudio implements IAudio {
       case "land": this.tone(c, o, t, "sine", 125, 48, 0.6, 0.11); this.noise(c, o, t, "lowpass", 1700, 300, 0.7, 0.8, 0.15, 0.002, this.crunchBuf); return 0.2;
       case "step": this.noise(c, o, t, "bandpass", 1300 * v, 700, 0.6, 0.55, 0.11, 0.02, this.crunchBuf, 0.9 + Math.random() * 0.3); return 0.16;
       case "stepIce": this.noise(c, o, t, "highpass", 3000 * v, 4600, 1, 0.1, 0.12, 0.04); this.tone(c, o, t, "sine", 2100 * v, 1500, 0.025, 0.08); return 0.2;
+      case "stepSoft": this.noise(c, o, t, "lowpass", 900 * v, 350, 0.6, 0.6, 0.12, 0.02, this.crunchBuf, 0.7 + Math.random() * 0.2); return 0.16;
+      case "stepHard": this.tone(c, o, t, "sine", 190 * v, 90, 0.22, 0.05); this.noise(c, o, t, "bandpass", 2100 * v, 1200, 1, 0.3, 0.05, 0.002); return 0.12;
+      case "stepWater": this.noise(c, o, t, "bandpass", 700 * v, 2200, 1.4, 0.45, 0.16, 0.03); this.tone(c, o, t + 0.03, "sine", 420 * v, 900, 0.05, 0.07); return 0.24;
       case "pickup": this.tone(c, o, t, "triangle", 520, 540, 0.26, 0.08); this.tone(c, o, t + 0.07, "triangle", 780, 800, 0.26, 0.08); this.tone(c, o, t + 0.14, "triangle", 1040, 1060, 0.28, 0.2); return 0.4;
       case "zombie": { // creaking ice, not a voice
         const f = 85 + Math.random() * 70, osc = c.createOscillator(), lfo = c.createOscillator(), lg = c.createGain(), bp = c.createBiquadFilter(), g = this.env(c, t, 0.45, 0.12, 0.65);

@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import { WEAPONS } from "../../shared/weapons";
 import type { FrameView } from "../contract";
-import { SUN_DIR } from "./arena";
+import type { Theme } from "./theme";
 import { starTexture } from "./effects";
 import { INK, modelGroup, outlineMaterial, toon } from "./toon";
 import { WEAPON_FLASH, weaponModels } from "./weaponModels";
@@ -18,6 +18,7 @@ export class ViewModel {
   private rig = new THREE.Group();
   private guns: { g: THREE.Group; mag: THREE.Group }[] = [];
   private sun = new THREE.DirectionalLight("#fff1d6", 2.0); private hemi = new THREE.HemisphereLight("#e6f2ff", "#a7b6ea", 1.55);
+  private sunDir = new THREE.Vector3(0, 1, 0);
   private solid = toon({ vertexColors: true }); private ink = outlineMaterial(INK, 1.15, false); private glow = new THREE.MeshBasicMaterial({ vertexColors: true });
   private flash: THREE.Sprite; private flashT = 0;
   private sx = 0; private sy = 0; private back = 0; private backV = 0; private up = 0; private upV = 0; private dip = 0; private dipV = 0;
@@ -35,6 +36,11 @@ export class ViewModel {
     this.rig.rotation.order = "YXZ";
   }
   shot(w: number) { this.backV += KICK[w][0] * 38; this.upV += KICK[w][1] * 30; this.flashT = 0.05; this.flash.material.rotation = Math.random() * 6; this.flash.material.color.set(WEAPON_FLASH[w]); this.flash.scale.setScalar([0.2, 0.36, 0.3, 0.2][w]); this.flash.position.copy(weaponModels()[w].muzzle); }
+  setTheme(t: Theme) {
+    this.sunDir.copy(t.light.dir);
+    this.sun.color.set(t.light.color); this.sun.intensity = t.gun.sun;
+    this.hemi.color.set(t.light.sky); this.hemi.groundColor.set(t.light.ground); this.hemi.intensity = t.gun.hemi;
+  }
   landed(speed: number) { this.dipV -= Math.min(1.6, speed * 0.13); }
 
   update(v: FrameView, camera: THREE.PerspectiveCamera): boolean {
@@ -75,7 +81,7 @@ export class ViewModel {
     }
     this.flashT -= dt; this.flash.visible = this.flashT > 0;
     // The same sun as outside, seen from the camera
-    this.sun.position.copy(SUN_DIR).applyQuaternion(TQ.copy(camera.quaternion).invert());
+    this.sun.position.copy(this.sunDir).applyQuaternion(TQ.copy(camera.quaternion).invert());
     this.hemi.position.set(0, 1, 0).applyQuaternion(TQ);
     this.camera.aspect = camera.aspect; this.camera.updateProjectionMatrix();
     return !(WEAPONS[w].scope && me.aim > 0.9);

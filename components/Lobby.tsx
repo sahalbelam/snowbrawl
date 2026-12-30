@@ -3,11 +3,12 @@ import { useState } from "react";
 import type { Engine } from "@/game/client/engine";
 import { updateSettings, useSettings } from "@/game/client/settings";
 import { useHud } from "@/game/client/store";
+import { MAPS, MAP_IDS } from "@/game/shared/maps";
 import { ColorPicker, Controls, SettingsForm } from "./Settings";
 
 export function Lobby({ engine }: { engine: Engine }) {
   const { name, color } = useSettings();
-  const connected = useHud((s) => s.connected), rooms = useHud((s) => s.rooms), lan = useHud((s) => s.lan), error = useHud((s) => s.error);
+  const connected = useHud((s) => s.connected), rooms = useHud((s) => s.rooms), lan = useHud((s) => s.lan), error = useHud((s) => s.error), map = useHud((s) => s.map);
   const [tab, setTab] = useState<"controls" | "settings">("controls");
   return (
     <div className="lobby">
@@ -25,6 +26,15 @@ export function Lobby({ engine }: { engine: Engine }) {
             <ColorPicker />
           </div>
         </div>
+        <h2 id="map-label">Map</h2>
+        <div className="maps" role="radiogroup" aria-labelledby="map-label">
+          {MAP_IDS.map((id) => (
+            <button key={id} type="button" role="radio" aria-checked={map === id} className={`map ${id}`} onClick={() => engine.previewMap(id)}>
+              {MAPS[id].name}
+            </button>
+          ))}
+        </div>
+        <p className="map-blurb">{MAPS[map].blurb}</p>
         <h2>Start a match</h2>
         <button className="mode ffa" type="button" disabled={!connected} onClick={() => engine.createRoom("ffa")}>
           <strong>Free for all</strong><span>Everyone against everyone. First to 25.</span>
@@ -45,7 +55,7 @@ export function Lobby({ engine }: { engine: Engine }) {
               <li key={r.id}>
                 <span className={`tag ${r.mode}`}>{r.mode === "ffa" ? "FFA" : "Zombies"}</span>
                 <span className="room-name">{r.name}</span>
-                <span className="room-meta">{r.mode === "zombies" && r.wave > 0 ? `Wave ${r.wave} · ` : ""}{r.players}/{r.max}</span>
+                <span className="room-meta">{MAPS[r.map].name} · {r.mode === "zombies" && r.wave > 0 ? `Wave ${r.wave} · ` : ""}{r.players}/{r.max}</span>
                 <button type="button" disabled={!connected || r.players >= r.max} onClick={() => engine.joinRoom(r.id)}>{r.players >= r.max ? "Full" : "Join"}</button>
               </li>
             ))}

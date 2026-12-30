@@ -1,6 +1,8 @@
 // Client-side prediction. The browser runs the very same stepPlayer as the server on its own copy of
 // the arena, so input has no perceived latency, and rewinds + replays when the server disagrees.
 import { DT } from "../shared/constants";
+import type { GameMap } from "../shared/map";
+import { MAPS } from "../shared/maps";
 import type { Blocker, DynBody, MoveEnv } from "../shared/movement";
 import { PLAYER_FIELDS, stepPlayer, type PlayerState, type StepResult } from "../shared/player";
 import { KINDS, PropKind, type Cmd, type PropSnap, type V3 } from "../shared/types";
@@ -20,7 +22,7 @@ const BLEND = 0.04; // s, exponential: 92% of a correction is gone after 100 ms
 export class Predictor {
   state: PlayerState | null = null;
   corrections = 0; // number of times position or velocity had to be fixed
-  readonly sim = new SimWorld();
+  sim: SimWorld;
   private readonly env: MoveEnv;
   private readonly props = new Map<number, ClientProp>();
   private readonly dyn = new Map<number, DynBody>();
@@ -30,7 +32,8 @@ export class Predictor {
   private prev: V3 = { x: 0, y: 0, z: 0 };
   private err: V3 = { x: 0, y: 0, z: 0 };
 
-  constructor() {
+  constructor(map: GameMap = MAPS.frost) {
+    this.sim = new SimWorld(map);
     this.env = { sim: this.sim, selfId: 0, blockers: [], dyn: (h) => this.dyn.get(h) };
   }
   reset(selfId: number) {
@@ -39,6 +42,12 @@ export class Predictor {
     this.err = { x: 0, y: 0, z: 0 };
     for (const p of this.props.values()) this.sim.removeBody(p.body);
     this.props.clear(); this.dyn.clear();
+  }
+  setMap(map: GameMap) {
+    if (map === this.sim.map) return;
+    this.reset(0);
+    this.sim.free();
+    this.sim = this.env.sim = new SimWorld(map);
   }
   dispose() { this.sim.free(); }
 

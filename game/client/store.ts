@@ -10,7 +10,7 @@ export interface Hud extends HudState {
   fov: number; // current vertical fov in degrees including zoom, for the crosshair
 }
 export const INITIAL: Hud = {
-  screen: "connecting", connected: false, lan: [], rooms: [], error: "", room: null, mode: "ffa", you: 0, locked: false,
+  screen: "connecting", connected: false, lan: [], rooms: [], error: "", map: "frost", room: null, mode: "ffa", you: 0, locked: false,
   alive: false, respawnIn: 0, spectating: "", hp: 100, weapon: 0, ammo: [0, 0, 0, 0], reloading: false, grenades: 0, protect: false,
   spread: 0, aiming: false, scoped: false, game: null, timeLeft: 0, roster: [], feed: [], chat: [], banner: null, hitmark: null, hurts: [],
   ping: 0, fps: 0, showScores: false, ready: false, chatOpen: false, debug: false, fov: 74,

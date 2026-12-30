@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { BODY_Y, DT, EYE_Y, HEAD_Y, SPRINT_SPEED, TICK_RATE } from "../game/shared/constants";
 import { decodeSnapshot, encodeCmds } from "../game/shared/protocol";
 import { Btn, Kind, PropKind, type Cmd, type GameEvent, type Mode, type ServerMsg, type Snapshot, type V3 } from "../game/shared/types";
+import type { MapId } from "../game/shared/map";
+import { MAP_IDS } from "../game/shared/maps";
 import { initPhysics } from "../game/shared/world";
 import type { Client, PlayerChar } from "../game/server/entities";
 import { startServer, type GameServer } from "../game/server/index";
@@ -21,8 +23,8 @@ class Fake implements Client {
   cmd(c: Partial<Cmd> = {}): Cmd { return { seq: ++this.seq, buttons: 0, slot: 0, yaw: 0, pitch: 0, viewTick: this.snap?.tick ?? 0, ...c }; }
   got<K extends GameEvent["k"]>(k: K) { return this.events.filter((e) => e.k === k) as Extract<GameEvent, { k: K }>[]; }
 }
-const setup = (mode: Mode, n: number) => {
-  const room = new Room("t", "test", mode), bots = Array.from({ length: n }, (_, i) => new Fake(i + 1));
+const setup = (mode: Mode, n: number, map: MapId = "frost") => {
+  const room = new Room("t", "test", mode, map), bots = Array.from({ length: n }, (_, i) => new Fake(i + 1));
   for (const b of bots) room.join(b);
   return { room, bots };
 };
@@ -172,6 +174,53 @@ describe("combat", () => {
   });
 });
 
+describe("spawning", () => {
+  for (const map of MAP_IDS) test(`${map}: respawns are safe but not at the far end`, () => {
+    const { room, bots } = setup("ffa", 4, map), [a] = bots, seen = new Set<string>();
+    let far = 0;
+    for (let i = 0; i < 60; i++) {
+      room.remove(me(room, a));
+      (room as unknown as { spawn(m: unknown): void }).spawn(room.members.get(a.id));
+      const p = me(room, a).s, d = Math.min(...bots.slice(1).map((b) => { const q = me(room, b).s; return Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z); }));
+      expect(d).toBeGreaterThan(22);
+      far += d / 60; seen.add(`${p.x},${p.z}`);
+    }
+    console.log(`  ${map}: nearest enemy ${far.toFixed(0)} m away on average, ${seen.size} places used`);
+    expect(seen.size).toBeGreaterThanOrEqual(4);
+  });
+
+  // A whole wave against a player who stands still, for a few very different places.
+  for (const map of MAP_IDS) test(`${map}: every zombie of a wave finds an idle player in time`, () => {
+    const { room, bots: [a] } = setup("zombies", 1, map), spots = [room.map.teamSpawns[0], ...[0, 0.4, 0.8].map((f) => room.map.playerSpawns[Math.floor(f * room.map.playerSpawns.length)])];
+    const secs: number[] = [], dist: number[] = [], late: string[] = [];
+    (room.horde! as unknown as { rules(): void }).rules = () => {};
+    for (const { pos } of spots) {
+      for (const c of [...room.chars.values()]) if (c.kind) room.remove(c);
+      room.game.phase = "playing"; room.game.wave = 1;
+      const born = new Map<number, number>(), hold = () => { const c = me(room, a); c.hp = c.s.hp = 100; Object.assign(c.s, { x: pos.x, z: pos.z, vx: 0, vz: 0, protect: 9 }); };
+      Object.assign(me(room, a).s, pos); hold();
+      for (let i = 0; i < 120 * 75 && (i < 1300 || born.size); i++) {
+        if (i % 100 === 0 && i < 1200) {
+          const z = room.horde!.spawnZombie(([Kind.Walker, Kind.Runner, Kind.Brute] as Kind[])[(i / 100) % 3]);
+          if (z) { born.set(z.id, i); dist.push(Math.hypot(z.s.x - pos.x, z.s.z - pos.z)); }
+        }
+        hold(); room.cmds(a.id, [a.cmd()]); a.events.length = 0; room.step();
+        for (const [id, at] of born) {
+          const z = room.chars.get(id);
+          if (!z) { born.delete(id); late.push("relocated"); } // the safety net had to help
+          else if (Math.hypot(z.s.x - pos.x, z.s.z - pos.z) < 3.6 && Math.abs(z.s.y - pos.y) < 2) { secs.push((i - at) * DT); born.delete(id); room.remove(z); }
+        }
+      }
+      for (const id of born.keys()) { const s = room.chars.get(id)!.s; late.push(`kind ${room.chars.get(id)!.kind} at ${s.x.toFixed(1)},${s.y.toFixed(1)},${s.z.toFixed(1)} for ${pos.x},${pos.y},${pos.z}`); }
+    }
+    secs.sort((x, y) => x - y); dist.sort((x, y) => x - y);
+    console.log(`  ${map}: ${secs.length} arrived, median ${secs[secs.length >> 1]?.toFixed(1)} s, last ${secs.at(-1)?.toFixed(1)} s; appeared ${dist[0].toFixed(0)}-${dist.at(-1)!.toFixed(0)} m away`, late);
+    expect(dist[0]).toBeGreaterThan(11);
+    expect(dist.filter((d) => d >= 15 && d <= 45).length / dist.length).toBeGreaterThan(0.7);
+    expect(late.length).toBe(0);
+  }, 60000);
+});
+
 describe("zombies", () => {
   const spots = { tower: { x: 3.4, y: 3.55, z: -2 }, roof: { x: -3, y: 3.65, z: 25 }, ledge: { x: 29.5, y: 2.25, z: 1 }, ground: { x: -14, y: 0.05, z: 20 } };
   for (const [name, p] of Object.entries(spots)) test(`reach and hit a player on the ${name}`, () => {
@@ -309,6 +358,24 @@ describe("network", () => {
     b.ws.close();
   }, 15000);
 
+  test("matches run on the chosen map; an unknown map becomes frost", async () => {
+    const list: [unknown, MapId][] = [...MAP_IDS.map((m) => [m, m] as [unknown, MapId]), ["moon", "frost"], [undefined, "frost"], [{}, "frost"], ["toString", "frost"]];
+    const lobby = await connect(); // room lists go to those who are not in a match
+    for (const [map, want] of list) {
+      const c = await connect();
+      await c.wait(() => c.last("welcome"));
+      c.send({ t: "create", name: "M", mode: "ffa", map });
+      await c.wait(() => c.last("joined") && c.snaps.length > 2);
+      expect(c.last("joined")!.room.map).toBe(want);
+      await lobby.wait(() => lobby.last("rooms")?.rooms.some((r) => r.map === want));
+      c.ws.close();
+      const end = performance.now() + 2000;
+      while (srv.rooms.size && performance.now() < end) await Bun.sleep(5);
+      expect(srv.rooms.size).toBe(0);
+    }
+    lobby.ws.close();
+  }, 15000);
+
   test("http: helpful message without a build, no path traversal", async () => {
     const base = `http://127.0.0.1:${srv.port}`;
     expect((await fetch(base + "/")).status).toBe(503);
@@ -323,14 +390,13 @@ describe("network", () => {
   });
 });
 
-test("benchmark: 8 players, 36 zombies, all props", () => {
-  const { room, bots } = setup("zombies", 8);
+for (const map of MAP_IDS) test(`benchmark on ${map}: 8 players, 36 zombies, all props`, () => {
+  const { room, bots } = setup("zombies", 8, map);
   room.game.phase = "playing"; room.game.wave = 8;
   (room.horde! as unknown as { rules(): void }).rules = () => {};
   const refill = () => {
     for (let i = [...room.chars.values()].filter((c) => c.kind).length; i < 36; i++) {
-      const a = Math.random() * 6.28;
-      room.horde!.spawnZombie(([1, 1, 2, 2, 3, 4] as Kind[])[i % 6], { x: Math.cos(a) * 20, y: 0.1, z: Math.sin(a) * 18 });
+      room.horde!.spawnZombie(([1, 1, 2, 2, 3, 4] as Kind[])[i % 6]);
     }
   };
   const times: number[] = [];
@@ -347,6 +413,35 @@ test("benchmark: 8 players, 36 zombies, all props", () => {
   }
   times.sort((a, b) => a - b);
   const avg = times.reduce((a, b) => a + b, 0) / times.length, q = (p: number) => times[Math.floor(times.length * p)].toFixed(2);
-  console.log(`  tick: avg ${avg.toFixed(2)} ms, median ${q(0.5)}, p99 ${q(0.99)}, max ${q(0.9999)} (budget ${(1000 / TICK_RATE).toFixed(2)})`);
+  console.log(`  ${map} tick: avg ${avg.toFixed(2)} ms, median ${q(0.5)}, p99 ${q(0.99)}, max ${q(0.9999)} (budget ${(1000 / TICK_RATE).toFixed(2)})`);
   expect(avg).toBeLessThan(6);
 }, 60000);
+
+describe("no safe place to camp", () => {
+  const spots: [MapId, string, V3][] = [
+    ["frost", "ice pillar", { x: 17, y: 3.05, z: 15 }], ["frost", "wall", { x: 24, y: 2.85, z: 23 }], ["jungle", "standing stone", { x: 12, y: 4.75, z: -12 }],
+    ["jungle", "tree-house roof", { x: 41, y: 7.7, z: -17 }], ["city", "van roof", { x: 9, y: 2.42, z: 10 }], ["city", "monument", { x: 0, y: 7.15, z: 0 }], ["city", "container", { x: 41, y: 2.65, z: -35 }],
+  ];
+  for (const [map, what, p] of spots) test(`${map}: ${what}`, () => {
+    const room = new Room("t", "test", "zombies", map), a = new Fake(1);
+    room.join(a); run(room, [a], 5);
+    room.game.phase = "playing"; room.game.wave = 1; room.game.endsAt = 0;
+    place(room, a, p); run(room, [a], 60);
+    const s = me(room, a).s, y = s.y;
+    for (let i = 0, n = 0; n < 4 && i < 60; i++) if (room.horde!.spawnZombie(Kind.Walker)) n++;
+    let t = 0;
+    for (; t < TICK_RATE * 60 && !a.got("hurt").length; t++) run(room, [a], 1);
+    console.log(`  ${map} ${what} (stood at ${y.toFixed(2)}): first hit after ${(t / TICK_RATE).toFixed(1)} s`);
+    expect(a.got("hurt").length).toBeGreaterThan(0);
+    room.dispose();
+  });
+  test("zombies that can walk to a player do not throw", () => {
+    const { room, bots: [a] } = setup("zombies", 1);
+    run(room, [a], 5); room.game.phase = "playing"; room.game.wave = 1; room.game.endsAt = 0;
+    for (let i = 0, n = 0; n < 5 && i < 60; i++) if (room.horde!.spawnZombie(Kind.Walker)) n++;
+    let balls = 0;
+    for (let i = 0; i < TICK_RATE * 40; i++) { const c = me(room, a); c.hp = c.s.hp = 100; run(room, [a], 1); balls += a.snap!.props.filter((q) => q.kind === PropKind.Snowball).length; }
+    expect(a.got("hurt").length).toBeGreaterThan(3); expect(balls).toBe(0);
+    room.dispose();
+  });
+});

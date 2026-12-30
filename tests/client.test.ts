@@ -7,6 +7,7 @@ import type { MoveEnv } from "../game/shared/movement";
 import { newPlayerState, stepPlayer, type PlayerState } from "../game/shared/player";
 import { decodeCmds, decodeSnapshot, encodeCmds, encodeShared, encodeSnapshot } from "../game/shared/protocol";
 import { Btn, type Cmd, type Snapshot } from "../game/shared/types";
+import { MAPS } from "../game/shared/maps";
 import { rng } from "../game/shared/weapons";
 import { SimWorld, initPhysics } from "../game/shared/world";
 
@@ -22,7 +23,7 @@ class Pipe<T> {
 
 interface Run { seconds: number; lat: number; jitter: number; fps: () => number; buttons: (t: number, r: () => number) => number; spawn?: [number, number, number]; server?: (tick: number, s: PlayerState) => void; frame?: (t: number, p: Predictor, server: PlayerState) => void }
 function simulate(o: Run) {
-  const r = rng(42), sim = new SimWorld(), p = new Predictor();
+  const r = rng(42), sim = new SimWorld(MAPS.frost), p = new Predictor();
   p.reset(7);
   const env: MoveEnv = { sim, selfId: 7, blockers: [], dyn: () => undefined };
   const s = newPlayerState();

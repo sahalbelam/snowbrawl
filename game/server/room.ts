@@ -5,7 +5,8 @@ import {
   MAX_REWIND_TICKS, RESTART_DELAY, SNAPSHOT_EVERY, TICK_RATE, WAVE_BREAK,
 } from "../shared/constants";
 import { BULLET_LIFE, bulletDamage, flyBullet, newBullet, ricochet, traceChar, traceWorld, type Bullet } from "../shared/ballistics";
-import { PICKUPS, PLAYER_SPAWNS, PROP_SPAWNS, TEAM_SPAWNS, type Spawn } from "../shared/map";
+import type { GameMap, MapId, Spawn } from "../shared/map";
+import { MAPS } from "../shared/maps";
 import type { Blocker, MoveEnv, MoveResult } from "../shared/movement";
 import { stepPlayer, type Shot } from "../shared/player";
 import { encodeShared, encodeSnapshot } from "../shared/protocol";
@@ -28,7 +29,8 @@ interface Hit { by: number; w: number; head: boolean; p: V3; from: V3; imp: V3 }
 interface Addressed { e: GameEvent; to: number; not: number } // 0 = everyone / nobody
 
 export class Room {
-  readonly sim = new SimWorld();
+  readonly map: GameMap;
+  readonly sim: SimWorld;
   readonly members = new Map<number, Member>();
   readonly chars = new Map<number, Char>();
   readonly game: GameInfo;
@@ -40,15 +42,19 @@ export class Room {
   private shots: { shot: Shot; owner: number; view: number }[] = [];
   private booms: Boom[] = [];
   private events: Addressed[] = [];
-  private pickups = PICKUPS.map(() => true);
-  private pickupAt = PICKUPS.map(() => 0);
+  private pickups: boolean[];
+  private pickupAt: number[];
   private blockers: Blocker[] = [];
   private nextTempProp = 1000;
   private rosterDirty = false;
   private gameDirty = false;
   readonly horde: Horde | null;
 
-  constructor(readonly id: string, readonly name: string, readonly mode: Mode, private readonly changed: () => void = () => {}) {
+  constructor(readonly id: string, readonly name: string, readonly mode: Mode, mapId: MapId = "frost", private readonly changed: () => void = () => {}) {
+    this.map = MAPS[mapId];
+    this.sim = new SimWorld(this.map);
+    this.pickups = this.map.pickups.map(() => true);
+    this.pickupAt = this.map.pickups.map(() => 0);
     this.game = { mode, phase: "playing", wave: 0, zombiesLeft: 0, endsAt: 0, winner: "", bestWave: 0 };
     this.horde = mode === "zombies" ? new Horde(this) : null;
     this.reset();
@@ -56,7 +62,7 @@ export class Room {
 
   // ---------------------------------------------------------------- membership
 
-  info(): RoomInfo { return { id: this.id, name: this.name, mode: this.mode, players: this.members.size, max: MAX_PLAYERS, wave: this.game.wave }; }
+  info(): RoomInfo { return { id: this.id, name: this.name, mode: this.mode, map: this.map.id, players: this.members.size, max: MAX_PLAYERS, wave: this.game.wave }; }
   get full() { return this.members.size >= MAX_PLAYERS; }
 
   join(client: Client) {
@@ -108,17 +114,25 @@ export class Room {
     this.emit({ k: "spawn", id: c.id, kind: 0, p: t3(sp.pos) });
     this.rosterDirty = true;
   }
-  /** FFA: far away from everyone else (one of the three best). Team mode: next free place around the tower. */
+  /** FFA: somewhere safe but not at the far end of the map. Team mode: next free place around the start. */
   private pickSpawn(): Spawn {
-    const list = this.mode === "ffa" ? PLAYER_SPAWNS : TEAM_SPAWNS;
+    const list = this.mode === "ffa" ? this.map.playerSpawns : this.map.teamSpawns;
     const rated = list.map((s) => {
-      let d = 100;
+      let d = 200;
       for (const c of this.chars.values()) d = Math.min(d, Math.hypot(c.s.x - s.pos.x, c.s.y - s.pos.y, c.s.z - s.pos.z));
       return { s, d };
-    }).sort((a, b) => b.d - a.d);
-    if (this.mode === "zombies") return rated[0].s;
-    const good = rated.filter((r) => r.d > 3).slice(0, 3);
-    return (good[Math.floor(Math.random() * good.length)] ?? rated[0]).s;
+    }).sort((a, b) => a.d - b.d);
+    const best = rated[rated.length - 1].s;
+    if (this.mode === "zombies") return best;
+    // Nobody within 22 m, preferably out of everyone's sight, and of those one of the nearer ones.
+    // Always at least a few to choose from, or the enemy could wait at the only one.
+    const safe = rated.filter((r) => r.d > 22), eye = (p: V3): V3 => ({ x: p.x, y: p.y + EYE_Y, z: p.z }), enemies = [...this.chars.values()];
+    const hidden = safe.filter(({ s }) => !enemies.some((c) => this.sight(eye(c.s), eye(s.pos))));
+    const pool = hidden.slice(0, Math.max(6, Math.ceil(hidden.length / 2)));
+    for (let i = safe.length - 1; i >= 0 && pool.length < 4; i--) if (!pool.includes(safe[i])) pool.push(safe[i]); // seen, but from far away
+    if (pool.length) return pool[Math.floor(Math.random() * pool.length)].s;
+    const far = rated.filter((r) => r.d > 3).slice(-3);
+    return far.length ? far[Math.floor(Math.random() * far.length)].s : best;
   }
   add(c: Char) { this.chars.set(c.id, c); }
   remove(c: Char) {
@@ -134,7 +148,7 @@ export class Room {
     for (const c of [...this.chars.values()]) this.remove(c);
     for (const p of [...this.props.values()]) this.removeProp(p);
     this.propRespawn = []; this.bullets = []; this.shots = []; this.booms = [];
-    PROP_SPAWNS.forEach((_, i) => this.addProp(i));
+    this.map.props.forEach((_, i) => this.addProp(i));
     this.pickups.forEach((on, i) => { if (!on) { this.pickups[i] = true; this.emit({ k: "pickup", i, on: true, by: 0 }); } });
     const g = this.game;
     g.winner = ""; g.wave = 0; g.zombiesLeft = 0;
@@ -152,7 +166,7 @@ export class Room {
   // ---------------------------------------------------------------- props
 
   private addProp(spawn: number) {
-    const s = PROP_SPAWNS[spawn], d = PROPS[s.kind];
+    const s = this.map.props[spawn], d = PROPS[s.kind];
     const body = this.sim.addProp(s.kind, { x: s.pos.x, y: s.pos.y + d.hy + 0.005, z: s.pos.z }, yawQuat(s.yaw), true);
     this.register(spawn + 1, s.kind, body, spawn);
   }
@@ -210,7 +224,7 @@ export class Room {
     }
     if (this.propRespawn.length) this.propRespawn = this.propRespawn.filter((r) => {
       if (this.tick < r.at) return true;
-      const q = PROP_SPAWNS[r.spawn].pos;
+      const q = this.map.props[r.spawn].pos;
       for (const c of this.chars.values()) if (Math.hypot(c.s.x - q.x, c.s.y - q.y, c.s.z - q.z) < 3) return true;
       for (const o of this.props.values()) { const t = o.body.translation(); if (Math.hypot(t.x - q.x, t.y - q.y - 0.5, t.z - q.z) < 1.2) return true; }
       this.addProp(r.spawn);
@@ -428,8 +442,8 @@ export class Room {
   }
 
   private stepPickups() {
-    for (let i = 0; i < PICKUPS.length; i++) {
-      const p = PICKUPS[i];
+    for (let i = 0; i < this.map.pickups.length; i++) {
+      const p = this.map.pickups[i];
       if (!this.pickups[i]) {
         if (this.tick >= this.pickupAt[i]) { this.pickups[i] = true; this.emit({ k: "pickup", i, on: true, by: 0 }); }
         continue;

@@ -2,7 +2,8 @@
 // network -> interpolation -> prediction -> renderer, audio and the HUD store.
 import { EYE_Y, FFA_RESPAWN, SPRINT_SPEED, TICK_RATE } from "../shared/constants";
 import { traceChar, traceWorld } from "../shared/ballistics";
-import { PADS, PICKUPS, PLAYER_SPAWNS, PROP_SPAWNS, TEAM_SPAWNS } from "../shared/map";
+import { MATS, type GameMap, type MapId } from "../shared/map";
+import { MAPS } from "../shared/maps";
 import { currentSpread, type PlayerState, type StepResult } from "../shared/player";
 import { Btn, CF, KINDS, type GameEvent, type GameInfo, type Mode, type PropSnap, type ServerMsg, type T3, type V3 } from "../shared/types";
 import { WEAPONS, SWITCH_TIME, aimDir, shotDirs } from "../shared/weapons";
@@ -14,16 +15,15 @@ import { Interpolator } from "./interp";
 import { Net } from "./net";
 import { Predictor } from "./prediction";
 import { GameRenderer } from "./render";
-import { getSettings, onSettings } from "./settings";
+import { getSettings, onSettings, updateSettings } from "./settings";
 import { INITIAL, hud } from "./store";
 
 const ZOMBIE_COLOR = "#8fd16a";
 const v3 = (p: T3): V3 => ({ x: p[0], y: p[1], z: p[2] });
 const dist = (a: V3, b: V3) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
-const BLANK_PICKUPS = PICKUPS.map(() => true);
 /** Props standing where the map puts them, for the lobby backdrop. */
-const IDLE_PROPS: PropSnap[] = PROP_SPAWNS.map((p, i) => ({
+const idleProps = (m: GameMap): PropSnap[] => m.props.map((p, i) => ({
   id: i, kind: p.kind, x: p.pos.x, y: p.pos.y + PROPS[p.kind].hy, z: p.pos.z, q: yawQuat(p.yaw), vx: 0, vy: 0, vz: 0,
 }));
 
@@ -45,7 +45,9 @@ export class Engine {
   private mode: Mode = "ffa";
   private inRoom = false;
   private lastRoom = ""; // rejoin after a dropped connection
-  private pickups = BLANK_PICKUPS;
+  private map: GameMap = MAPS.frost;
+  private idle = idleProps(MAPS.frost);
+  private pickups = MAPS.frost.pickups.map(() => true);
   private events: { tick: number; e: GameEvent }[] = []; // wait until playback reaches their tick
   private chars: CharView[] = [];
   private kinds = new Map<number, number>();
@@ -106,6 +108,7 @@ export class Engine {
       },
     });
     this.net.connect();
+    this.loadMap(s.map);
     hud.set({ ready: true, debug, locked: debug });
     this.raf = requestAnimationFrame(this.frame);
   }
@@ -120,9 +123,17 @@ export class Engine {
 
   // ---- called by the UI -------------------------------------------------------------------------
   hello() { const s = getSettings(); this.net.send({ t: "hello", name: s.name.trim() || "Player", color: s.color }); }
+  /** Lobby: show the arena that is about to be played. */
+  previewMap(id: MapId) { if (!this.inRoom) { this.audio.play("ui"); this.loadMap(id); updateSettings({ map: id }); } }
+  private loadMap(id: MapId) {
+    if (id === this.map.id) return;
+    this.map = MAPS[id]; this.idle = idleProps(this.map); this.pickups = this.map.pickups.map(() => true);
+    this.predictor.setMap(this.map); this.renderer.setMap(id);
+    hud.set({ map: id });
+  }
   createRoom(mode: Mode) {
     this.audio.play("ui"); this.hello();
-    this.net.send({ t: "create", name: `${getSettings().name.trim() || "Player"}'s ${mode === "ffa" ? "brawl" : "last stand"}`, mode });
+    this.net.send({ t: "create", name: `${getSettings().name.trim() || "Player"}'s ${mode === "ffa" ? "brawl" : "last stand"}`, mode, map: this.map.id });
     this.lock();
   }
   joinRoom(id: string) { this.audio.play("ui"); this.hello(); this.net.send({ t: "join", id }); this.lock(); }
@@ -142,6 +153,7 @@ export class Engine {
       case "rooms": hud.set({ rooms: m.rooms }); break;
       case "joined":
         this.exitRoom();
+        this.loadMap(m.room.map);
         this.inRoom = true; this.you = m.you; this.mode = m.room.mode; this.lastRoom = m.room.id; this.pickups = m.pickups;
         this.predictor.reset(m.you);
         this.diedAt = performance.now();
@@ -164,7 +176,7 @@ export class Engine {
   private exitRoom() {
     if (this.inRoom) this.input.releaseLock();
     this.inRoom = false; this.events = []; this.chars = []; this.strides.clear(); this.kinds.clear();
-    this.interp.reset(); this.predictor.reset(0); this.renderer.reset(); this.pickups = BLANK_PICKUPS; this.aim = 0; this.specId = 0;
+    this.interp.reset(); this.predictor.reset(0); this.renderer.reset(); this.pickups = this.map.pickups.map(() => true); this.aim = 0; this.specId = 0;
     this.hurtTimes = []; this.feedTimes = []; this.chatTimes = [];
     hud.set({ room: null, game: null, roster: [], feed: [], chat: [], banner: null, hurts: [], hitmark: null, alive: false, spectating: "", chatOpen: false, showScores: false, scoped: false });
   }
@@ -174,8 +186,8 @@ export class Engine {
     hud.set({ game: g });
   }
   private spawned(s: PlayerState) {
-    let best = PLAYER_SPAWNS[0], bd = Infinity;
-    for (const p of [...PLAYER_SPAWNS, ...TEAM_SPAWNS]) { const d = dist(p.pos, s); if (d < bd) { bd = d; best = p; } }
+    let best = this.map.playerSpawns[0], bd = Infinity;
+    for (const p of [...this.map.playerSpawns, ...this.map.teamSpawns]) { const d = dist(p.pos, s); if (d < bd) { bd = d; best = p; } }
     this.input.yaw = best.yaw; this.input.pitch = 0; this.input.clear(); this.input.weapon = s.weapon;
     this.stepDist = 0; this.hurtTimes = [];
     hud.set({ alive: true, spectating: "", hurts: [] });
@@ -232,7 +244,7 @@ export class Engine {
       case "splat": renderer.splat(v3(e.p)); audio.play("splat", v3(e.p)); break;
       case "pickup":
         this.pickups = this.pickups.map((o, i) => (i === e.i ? e.on : o));
-        if (!e.on) audio.play("pickup", e.by === this.you ? undefined : PICKUPS[e.i].pos);
+        if (!e.on) audio.play("pickup", e.by === this.you ? undefined : this.map.pickups[e.i].pos);
         break;
       case "wave": this.banner(`Wave ${e.n}`, `${e.count} zombies incoming`); audio.play("wave"); break;
       case "waveClear": this.banner(`Wave ${e.n} cleared`, "Catch your breath and restock"); audio.play("waveClear"); break;
@@ -257,7 +269,7 @@ export class Engine {
     if (s.weapon !== this.stepWeapon) { if (s.switching > 0) audio.play("switch"); this.stepWeapon = s.weapon; }
     if (s.grounded) {
       this.stepDist += Math.hypot(s.vx, s.vz) / TICK_RATE;
-      if (this.stepDist > 2.3) { this.stepDist = 0; audio.play(r.move.ground === "ice" ? "stepIce" : "step", undefined, 0.45); }
+      if (this.stepDist > 2.3) { this.stepDist = 0; audio.play(MATS[r.move.ground ?? "snow"].step, undefined, 0.45); }
     }
   };
   private stepWeapon = 0;
@@ -270,9 +282,9 @@ export class Engine {
       if (!t) this.strides.set(c.id, (t = { d: 0, x: c.x, z: c.z, ground: true, groan: 1 + Math.random() * 6 }));
       const near = dist(cam, c) < 28, ground = !!(c.flags & CF.Grounded);
       t.d += Math.min(1, Math.hypot(c.x - t.x, c.z - t.z)); t.x = c.x; t.z = c.z;
-      if (near && ground && t.d > 2.3) { t.d = 0; this.audio.play(c.y < 0.3 && Math.hypot(c.x, c.z) < 12 ? "stepIce" : "step", c, c.kind ? 0.35 : 0.7); }
+      if (near && ground && t.d > 2.3) { t.d = 0; this.audio.play(MATS[traceWorld(this.predictor.sim, { x: c.x, y: c.y + 0.5, z: c.z }, { x: c.x, y: c.y - 0.6, z: c.z })?.mat ?? "snow"].step, c, c.kind ? 0.35 : 0.7); }
       if (near && ground && !t.ground) {
-        const pad = PADS.some((p) => Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < p.r + 0.5);
+        const pad = this.map.pads.some((p) => Math.hypot(c.x - p.pos.x, c.z - p.pos.z) < p.r + 0.5);
         if (!pad) this.audio.play("land", c, 0.4);
       }
       t.ground = ground;
@@ -325,12 +337,13 @@ export class Engine {
     const now = performance.now(), dt = clamp((now - this.last) / 1000, 0, 0.1);
     this.last = now;
     const s = getSettings(), { input, interp, predictor } = this;
-    let cam: FrameView["cam"], me: FrameView["me"] = null, props: PropSnap[] = IDLE_PROPS, fov = s.fov;
+    let cam: FrameView["cam"], me: FrameView["me"] = null, props: PropSnap[] = this.idle, fov = s.fov;
 
     if (!this.inRoom || !interp.ready) {
       const a = now * 0.00006; // the arena slowly turns behind the lobby
       this.chars = [];
-      cam = { x: Math.sin(a) * 31, y: 13 + Math.sin(a * 2.3) * 2, z: Math.cos(a) * 31, yaw: a, pitch: -0.33, roll: 0 };
+      const o = this.map.orbit;
+      cam = { x: Math.sin(a) * o.r, y: o.y + Math.sin(a * 2.3) * 2, z: Math.cos(a) * o.r, yaw: a, pitch: o.pitch, roll: 0 };
     } else {
       interp.update(now);
       const w = interp.sample();

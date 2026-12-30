@@ -4,7 +4,10 @@ import type { GameEvent, V3 } from "../../shared/types";
 import { WEAPONS } from "../../shared/weapons";
 import { SimWorld } from "../../shared/world";
 import type { FrameView, IRenderer, Settings } from "../contract";
-import { Arena, HORIZON } from "./arena";
+import type { MapId } from "../../shared/map";
+import { MAPS } from "../../shared/maps";
+import { Arena } from "./arena";
+import { THEMES } from "./themes";
 import { Characters } from "./characters";
 import { Effects } from "./effects";
 import { Corpses, Props } from "./props";
@@ -17,8 +20,8 @@ export class GameRenderer implements IRenderer {
   private gl: THREE.WebGLRenderer;
   private scene = new THREE.Scene();
   private camera = new THREE.PerspectiveCamera(75, 1, 0.06, 700);
-  private sim = new SimWorld(); // visual only: debris, tracers, copies of the props
-  private arena = new Arena(); private chars = new Characters(); private props: Props; private fx: Effects; private corpses: Corpses; private vm = new ViewModel();
+  private sim = new SimWorld(MAPS.frost); // visual only: debris, tracers, copies of the props
+  private arena: Arena; private dust = "#ffffff"; private quality: Settings["quality"]; private chars = new Characters(); private props: Props; private fx: Effects; private corpses: Corpses; private vm = new ViewModel();
   private size: ResizeObserver;
   private acc = 0; private fov = 75; private maxRatio = 2; private dip = 0; private dipV = 0;
 
@@ -29,13 +32,15 @@ export class GameRenderer implements IRenderer {
     this.gl.info.autoReset = false;
     this.sim.world.timestep = PHYS_DT;
     this.scene.background = null;
-    this.scene.fog = new THREE.Fog(HORIZON, 45, 260);
+    this.scene.fog = new THREE.Fog("#ffffff", 45, 260);
+    this.quality = settings.quality;
+    this.arena = this.buildArena("frost");
     this.camera.rotation.order = "YXZ";
     this.props = new Props(this.sim); this.fx = new Effects(this.sim); this.corpses = new Corpses(this.sim, this.chars.assets, this.fx);
-    this.scene.add(this.arena.root, this.chars.root, this.props.root, this.fx.root, this.corpses.root);
+    this.scene.add(this.chars.root, this.props.root, this.fx.root, this.corpses.root);
     this.chars.onRise = (x, y, z, s) => {
-      this.fx.chunks.burst({ x, y: y + 0.05, z }, { x: 0, y: 1, z: 0 }, 18, 4.5, 0.16 * s, 0.9, "#ffffff");
-      for (let i = 0; i < 6; i++) this.fx.puffs.add(x + Math.cos(i) * 0.6 * s, y + 0.1, z + Math.sin(i) * 0.6 * s, Math.cos(i) * 1.5, 0.6, Math.sin(i) * 1.5, 0.4 * s, 0.8, "#f4f8ff", i * 0.05);
+      this.fx.chunks.burst({ x, y: y + 0.05, z }, { x: 0, y: 1, z: 0 }, 18, 4.5, 0.16 * s, 0.9, this.dust);
+      for (let i = 0; i < 6; i++) this.fx.puffs.add(x + Math.cos(i) * 0.6 * s, y + 0.1, z + Math.sin(i) * 0.6 * s, Math.cos(i) * 1.5, 0.6, Math.sin(i) * 1.5, 0.4 * s, 0.8, this.dust, i * 0.05);
     };
     this.applySettings(settings);
     this.size = new ResizeObserver(() => this.resize());
@@ -44,7 +49,26 @@ export class GameRenderer implements IRenderer {
     // Compile everything now instead of hitching on the first shot.
     this.gl.compile(this.scene, this.camera); this.gl.compile(this.vm.scene, this.vm.camera);
   }
+  private buildArena(id: MapId): Arena {
+    const t = THEMES[id], fog = this.scene.fog as THREE.Fog, a = new Arena(MAPS[id], t, this.sim);
+    fog.color.set(t.fog.color); fog.near = t.fog.near; fog.far = t.fog.far;
+    this.dust = t.dust; this.vm.setTheme(t);
+    a.quality(this.quality);
+    this.scene.add(a.root);
+    return a;
+  }
+  setMap(id: MapId) {
+    if (MAPS[id] === this.sim.map) return;
+    this.reset(); // bodies must leave the old world before it goes
+    this.arena.root.removeFromParent(); this.arena.dispose();
+    this.sim.free();
+    this.sim = new SimWorld(MAPS[id]); this.sim.world.timestep = PHYS_DT; this.acc = 0;
+    this.props.sim = this.fx.sim = this.corpses.sim = this.sim;
+    this.arena = this.buildArena(id);
+    this.gl.compile(this.scene, this.camera);
+  }
   applySettings(s: Settings) {
+    this.quality = s.quality;
     this.fov = s.fov; this.maxRatio = s.quality === "low" ? 0.75 : s.quality === "medium" ? 1 : 2;
     this.arena.quality(s.quality);
     this.fx.setBudget(s.quality === "low" ? 0.45 : s.quality === "medium" ? 0.75 : 1);

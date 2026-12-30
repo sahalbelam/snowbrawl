@@ -2,6 +2,7 @@
 import { useState } from "react";
 import type { Engine } from "@/game/client/engine";
 import { useHud } from "@/game/client/store";
+import { MAPS } from "@/game/shared/maps";
 import { Controls, SettingsForm } from "./Settings";
 
 /** Shown whenever the mouse is free: on joining, after Esc, after switching windows. */
@@ -14,6 +15,7 @@ export function Menu({ engine }: { engine: Engine }) {
       <button type="button" className="resume" onClick={() => engine.lock()}><strong>Click to play</strong><span>Esc brings the mouse back</span></button>
       <div className="panel menu-panel">
         <h2>{room?.name}</h2>
+        {room && <p className="menu-lan">{MAPS[room.map].name}</p>}
         {lan[0] && <p className="menu-lan">Friends join at <code>{/^https?:/.test(lan[0]) ? lan[0] : `http://${lan[0]}`}</code></p>}
         {help ? <Controls /> : <SettingsForm />}
         <div className="menu-actions">

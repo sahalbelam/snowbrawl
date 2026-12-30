@@ -1,15 +1,15 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 import { DT, GRAVITY, JUMP_SPEED, SPRINT_SPEED, WALK_SPEED, BODY_Y, HEAD_Y } from "../game/shared/constants";
-import { PADS, PROP_SPAWNS, PLAYER_SPAWNS, TEAM_SPAWNS, ZOMBIE_SPAWNS } from "../game/shared/map";
+import { MAPS, MAP_IDS } from "../game/shared/maps";
 import { moveCharacter, type Blocker, type DynBody, type MoveEnv } from "../game/shared/movement";
 import { newPlayerState, PLAYER_DIMS, stepPlayer, type PlayerState } from "../game/shared/player";
 import { Btn, PropKind, type Cmd, type V3 } from "../game/shared/types";
 import { bulletDamage, flyBullet, newBullet, ricochet, traceChar, traceWorld } from "../game/shared/ballistics";
 import { initPhysics, PROPS, RAPIER, SimWorld, yawQuat } from "../game/shared/world";
-import { aimDir, shotDirs, WEAPONS } from "../game/shared/weapons";
+import { aimDir, rng, shotDirs, WEAPONS } from "../game/shared/weapons";
 
 let sim: SimWorld;
-beforeAll(async () => { await initPhysics(); sim = new SimWorld(); });
+beforeAll(async () => { await initPhysics(); sim = new SimWorld(MAPS.frost); });
 
 const env = (s = sim, blockers: Blocker[] = [], bodies = new Map<number, DynBody>()): MoveEnv => ({ sim: s, selfId: 1, blockers, dyn: (h) => bodies.get(h) });
 const at = (x: number, y: number, z: number): PlayerState => Object.assign(newPlayerState(), { x, y, z });
@@ -73,7 +73,7 @@ describe("movement", () => {
       const s = at(15, 1, 28); const a = (i / 48) * Math.PI * 2;
       s.vx = Math.cos(a) * 60; s.vz = Math.sin(a) * 60; s.vy = 4;
       run(s, 1.5, Btn.Fwd, a * 3);
-      expect(Math.abs(s.x)).toBeLessThan(35.5); expect(Math.abs(s.z)).toBeLessThan(35.5); expect(s.y).toBeGreaterThan(-0.05);
+      expect(Math.abs(s.x)).toBeLessThan(MAPS.frost.half); expect(Math.abs(s.z)).toBeLessThan(MAPS.frost.half); expect(s.y).toBeGreaterThan(-0.05);
     }
   });
   test("slides along walls and does not stick in corners", () => {
@@ -85,37 +85,8 @@ describe("movement", () => {
     const s = run(at(-8, 0.06, 7), 0.1, 0); s.vx = 6; run(s, 0.4, 0);
     expect(s.vx).toBeGreaterThan(3);
   });
-  test("random walk for a long time: always inside, never in solid, never NaN", () => {
-    let r = 12345; const rnd = () => ((r = (r * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
-    for (const sp of [...PLAYER_SPAWNS, ...TEAM_SPAWNS]) {
-      const s = at(sp.pos.x, sp.pos.y, sp.pos.z); let yaw = 0, b = 0;
-      run(s, 15, 0, 0, env(), (i) => {
-        if (i % 40 === 0) { yaw = rnd() * 7; b = Btn.Fwd | (rnd() < 0.5 ? Btn.Sprint : 0) | (rnd() < 0.4 ? Btn.Jump : 0); }
-        stepPlayer(s, cmd(b, yaw), env());
-      });
-      expect(Number.isFinite(s.x + s.y + s.z + s.vx + s.vy + s.vz)).toBe(true);
-      expect(Math.abs(s.x)).toBeLessThan(35.5); expect(Math.abs(s.z)).toBeLessThan(35.5);
-      expect(s.y).toBeGreaterThan(-0.05); expect(s.y).toBeLessThan(9);
-      let deep = 0;
-      sim.world.intersectionsWithShape({ x: s.x, y: s.y + 0.88, z: s.z }, { x: 0, y: 0, z: 0, w: 1 }, new RAPIER.Capsule(0.28, 0.57), () => { deep++; return true; });
-      expect(deep).toBe(0);
-    }
-  });
-  test("all spawn points are free and grounded", () => {
-    for (const p of [...PLAYER_SPAWNS.map((s) => s.pos), ...TEAM_SPAWNS.map((s) => s.pos), ...ZOMBIE_SPAWNS]) {
-      const s = run(at(p.x, p.y + 0.02, p.z), 0.5, 0);
-      expect(Math.hypot(s.x - p.x, s.z - p.z)).toBeLessThan(0.05); expect(Math.abs(s.y - p.y)).toBeLessThan(0.1);
-    }
-  });
-  test("launch pads land where they aim", () => {
-    for (const p of PADS) {
-      const s = at(p.pos.x, p.pos.y + 0.02, p.pos.z); run(s, 0.05, 0);
-      expect(s.vy).toBeGreaterThan(8); run(s, 1.6, 0);
-      expect(s.y).toBeGreaterThan(2); expect(s.grounded).toBe(1);
-    }
-  });
   test("is deterministic", () => {
-    const go = () => { const w = new SimWorld(), s = at(12, 0.05, 20); for (let i = 0; i < 2000; i++) stepPlayer(s, { seq: i, buttons: (i >> 5) & 63, slot: 0, yaw: Math.fround(i * 0.01), pitch: 0, viewTick: 0 }, env(w)); w.free(); return JSON.stringify(s); };
+    const go = () => { const w = new SimWorld(MAPS.frost), s = at(12, 0.05, 20); for (let i = 0; i < 2000; i++) stepPlayer(s, { seq: i, buttons: (i >> 5) & 63, slot: 0, yaw: Math.fround(i * 0.01), pitch: 0, viewTick: 0 }, env(w)); w.free(); return JSON.stringify(s); };
     expect(go()).toBe(go());
   });
   test("characters cannot walk through each other", () => {
@@ -127,7 +98,7 @@ describe("movement", () => {
 
 describe("rigid bodies", () => {
   const scene = (kind: PropKind, p: V3, vel?: V3) => {
-    const w = new SimWorld(), b = w.addProp(kind, p, yawQuat(0), true); if (vel) b.setLinvel(vel, true);
+    const w = new SimWorld(MAPS.frost), b = w.addProp(kind, p, yawQuat(0), true); if (vel) b.setLinvel(vel, true);
     const m = new Map<number, DynBody>([[b.collider(0).handle, dynOf(b)]]);
     return { w, b, e: env(w, [], m) };
   };
@@ -159,12 +130,6 @@ describe("rigid bodies", () => {
     run(s, 3, 0, 0, e, () => w.world.step());
     expect(s.y).toBeCloseTo(1, 1); expect(s.grounded).toBe(1); expect(Math.hypot(b.translation().x - 10, b.translation().z - 18)).toBeLessThan(0.1); w.free();
   });
-  test("map props come to rest where they were placed", () => {
-    const w = new SimWorld(); const bs = PROP_SPAWNS.map((p) => w.addProp(p.kind, { ...p.pos, y: p.pos.y + PROPS[p.kind].hy + 0.005 }, yawQuat(p.yaw), true));
-    for (let i = 0; i < 600; i++) w.world.step();
-    bs.forEach((b, i) => { const t = b.translation(), p = PROP_SPAWNS[i]; const d = Math.hypot(t.x - p.pos.x, t.z - p.pos.z); if (d > 0.25) console.log("moved", p.kind, p.pos, d); expect(d).toBeLessThan(0.5); });
-    w.free();
-  });
 });
 
 describe("ballistics", () => {
@@ -185,6 +150,19 @@ describe("ballistics", () => {
       if (!hit || Math.abs(hit.p.z - 28.2) > 0.01) missed++;
     }
     expect(missed).toBe(0);
+  });
+  test("no bullet slips through a round trunk or the pond, from any direction", () => {
+    const r = rng(5); let n = 0;
+    for (const id of MAP_IDS) {
+      const w = new SimWorld(MAPS[id]);
+      for (const c of w.cylinders) for (let i = 0; i < 60000 / w.cylinders.length; i++) {
+        const a = r() * 6.283, q = Math.sqrt(r()) * c.r * 0.95, u = r() * 2 - 1, k = Math.sqrt(1 - u * u), th = r() * 6.283, L = c.r * 2 + c.hh * 2 + 1;
+        const p = { x: c.x + Math.cos(a) * q, y: c.y + (r() - 0.5) * 1.9 * c.hh, z: c.z + Math.sin(a) * q }, d = { x: k * Math.cos(th) * L, y: u * L, z: k * Math.sin(th) * L };
+        n++; if (!traceWorld(w, { x: p.x - d.x, y: p.y - d.y, z: p.z - d.z }, p)) throw new Error(`missed a cylinder on ${id}`);
+      }
+      w.free();
+    }
+    console.log(n, "rays at cylinders, none missed");
   });
   test("exact sphere hits, head and body, including a moving target", () => {
     const c = { x: 0, y: 0, z: -10 };

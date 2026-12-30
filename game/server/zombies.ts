@@ -1,27 +1,28 @@
 // Waves, zombie behaviour and thrown snowballs. Zombies use the same movement physics as players.
-import { BODY_Y, DT, GRAVITY, HEAD_Y, MAX_LIVE_ZOMBIES, TICK_RATE, WAVE_BREAK } from "../shared/constants";
+import { BODY_Y, DT, EYE_Y, GRAVITY, HEAD_Y, MAX_LIVE_ZOMBIES, TICK_RATE, WAVE_BREAK } from "../shared/constants";
 import { traceChar, traceWorld } from "../shared/ballistics";
-import { ZOMBIE_SPAWNS } from "../shared/map";
 import { moveCharacter } from "../shared/movement";
 import { KINDS, Kind, PropKind, type PropSnap, type V3 } from "../shared/types";
 import { PROPS } from "../shared/world";
 import { ZombieChar, type PlayerChar } from "./entities";
-import { getNav, type Field, type Nav } from "./nav";
+import { LiveField, getNav, type Nav } from "./nav";
 import { W_ZOMBIE, type Room } from "./room";
 
 const sec = (s: number) => Math.round(s * TICK_RATE);
 const THROW_SPEED = 19;
+const DENIED = 40; // thinking steps (20 per second) before a zombie that cannot reach its target throws instead
 const MAX_WAVE_SIZE = 160;
+const NEAR = 15, FAR = 45; // where zombies like to appear, metres from the nearest player
 
 interface Snowball { id: number; by: number; x: number; y: number; z: number; vx: number; vy: number; vz: number; age: number; dmg: number }
 
-/** Low ballistic arc from a to b at a fixed speed, or null when out of range. */
-export function lob(a: V3, b: V3, speed: number): V3 | null {
+/** Low (or high) ballistic arc from a to b at a fixed speed, or null when out of range. */
+export function lob(a: V3, b: V3, speed: number, high = false): V3 | null {
   const dx = b.x - a.x, dy = b.y - a.y, dz = b.z - a.z, h = Math.hypot(dx, dz);
   if (h < 0.1) return null;
   const s2 = speed * speed, disc = s2 * s2 - GRAVITY * (GRAVITY * h * h + 2 * dy * s2);
   if (disc < 0) return null;
-  const tan = (s2 - Math.sqrt(disc)) / (GRAVITY * h), vh = speed / Math.sqrt(1 + tan * tan);
+  const tan = (s2 + (high ? 1 : -1) * Math.sqrt(disc)) / (GRAVITY * h), vh = speed / Math.sqrt(1 + tan * tan);
   return { x: (dx / h) * vh, y: vh * tan, z: (dz / h) * vh };
 }
 
@@ -42,15 +43,19 @@ export function waveKinds(n: number, players: number): Kind[] {
 export class Horde {
   /** Players who died in the running wave: no re-entry until it is over, also not by rejoining. */
   readonly fallen = new Set<number>();
-  private readonly nav: Nav = getNav();
-  private field: Field | null = null;
-  private bigField: Field | null = null;
+  private readonly nav: Nav;
+  private readonly field: LiveField;
+  private readonly bigField: LiveField;
   private queue: Kind[] = [];
   private nextSpawn = 0;
   private nextId = 1000;
   private balls: Snowball[] = [];
 
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: Room) {
+    this.nav = getNav(room.map);
+    this.field = new LiveField(this.nav, false, 30, 1200);
+    this.bigField = new LiveField(this.nav, true, 30, 1200);
+  }
   scoreOf(kind: number) { return KINDS[kind].score; }
   zombies(): ZombieChar[] { const o: ZombieChar[] = []; for (const c of this.room.chars.values()) if (c instanceof ZombieChar) o.push(c); return o; }
 
@@ -87,19 +92,28 @@ export class Horde {
     }
   }
 
+  /** Out of the snow 15 to 45 m from the nearest player where possible, and never closer in plain view. */
   private freeSpawn(): V3 | null {
-    const pl = this.room.players();
-    const near = (p: V3) => pl.reduce((d, c) => Math.min(d, Math.hypot(c.s.x - p.x, c.s.z - p.z)), 99);
-    const pts = ZOMBIE_SPAWNS.map((p) => ({ p, d: near(p) })).filter((o) => o.d > 11).sort((a, b) => a.d - b.d);
-    for (let k = 0; k < 8; k++) {
-      const o = pts[Math.floor(Math.random() ** 1.5 * pts.length)]; // favours the closer ones
-      if (!o) return null;
-      let free = true;
-      for (const c of this.room.chars.values()) if (Math.hypot(c.s.x - o.p.x, c.s.z - o.p.z) < 1.9) { free = false; break; }
-      for (const q of this.room.props.values()) { const t = q.body.translation(); if (Math.hypot(t.x - o.p.x, t.z - o.p.z) < 1.7) { free = false; break; } }
-      if (free) return o.p;
+    const { room } = this, pl = room.players(), pts: { p: V3; d: number; w: number }[] = [];
+    const seen = (p: V3) => pl.some((c) => room.sight({ x: c.s.x, y: c.s.y + EYE_Y, z: c.s.z }, { x: p.x, y: p.y + HEAD_Y, z: p.z }));
+    for (const p of room.map.zombieSpawns) {
+      let d = 999;
+      for (const c of pl) d = Math.min(d, Math.hypot(c.s.x - p.x, c.s.z - p.z));
+      if (d < 11 || (d < NEAR && seen(p))) continue;
+      // Hidden places are three times as likely as visible ones. Far ones only count when nothing else is left.
+      pts.push({ p, d, w: d > FAR ? 0 : d < NEAR ? 1 : seen(p) ? 1 : 3 });
     }
-    return null;
+    const taken = (p: V3) => {
+      for (const c of room.chars.values()) if (Math.hypot(c.s.x - p.x, c.s.z - p.z) < 1.9) return true;
+      for (const q of room.props.values()) { const t = q.body.translation(); if (Math.hypot(t.x - p.x, t.z - p.z) < 1.7) return true; }
+      return false;
+    };
+    const free = pts.filter((o) => !taken(o.p));
+    let sum = free.reduce((n, o) => n + o.w, 0) * Math.random();
+    for (const o of free) if (o.w > 0 && (sum -= o.w) <= 0) return o.p;
+    // Better wait for a good place to clear than to start a long march.
+    if (pts.some((o) => o.w > 0)) return null;
+    return free.sort((a, b) => a.d - b.d)[Math.floor(Math.random() * Math.min(3, free.length))]?.p ?? null;
   }
 
   spawnZombie(kind: Kind, at?: V3): ZombieChar | null {
@@ -117,8 +131,12 @@ export class Horde {
 
   step() {
     const { room } = this, zs = this.zombies(), pl = room.players();
-    if (zs.length && pl.length && (!this.field || room.tick % 30 === 0)) this.field = this.nav.flow(room.sim, pl.map((p) => p.s), false, this.field ?? undefined);
-    if (pl.length && zs.some((z) => z.kind === Kind.Brute) && (!this.bigField || room.tick % 30 === 15)) this.bigField = this.nav.flow(room.sim, pl.map((p) => p.s), true, this.bigField ?? undefined);
+    if (zs.length && pl.length) {
+      // One of the two at a time, so that their work never falls on the same tick.
+      const targets = pl.map((p) => p.s), brutes = zs.some((z) => z.kind === Kind.Brute);
+      if (this.field.working || !this.bigField.working) this.field.update(room.tick, room.sim, targets);
+      if (brutes && !this.field.working) this.bigField.update(room.tick, room.sim, targets);
+    }
     for (const z of zs) {
       this.stepZombie(z, zs, pl);
       if (z.alive) z.sync();
@@ -168,13 +186,16 @@ export class Horde {
     const see = h < 22 && room.sight({ x: s.x, y: s.y + 0.5, z: s.z }, { x: p.x, y: p.y + 0.5, z: p.z });
     if (z.kind === Kind.Thrower && see && h < 15 && h > 6) { z.wx = z.wz = 0; return; } // stand and throw
     if (!(see && h < 8 && Math.abs(p.y - s.y) < 0.7 && room.tick >= z.navOnlyUntil)) {
-      const f = big ? this.bigField : this.field, n = this.nav.find(s.x, s.y, s.z, big);
+      const f = (big ? this.bigField : this.field).current, n = this.nav.find(s.x, s.y, s.z, big);
       if (f && n >= 0) {
         const nx = f.next[n];
         const w = this.nav.nodes[nx >= 0 ? nx : n];
-        if (nx >= 0 || f.dist[n] === Infinity) { gx = w.x - s.x; gz = w.z - s.z; }
+        if (nx >= 0) { gx = w.x - s.x; gz = w.z - s.z; }
+        // At the end of the path, or no path at all: the player stands where nobody can walk to.
+        if (nx < 0 && !this.canHit(z, target, 0)) z.denied++; else z.denied = 0;
       }
-    }
+    } else z.denied = 0;
+    if (z.denied > DENIED && h < 7) { gx = -gx; gz = -gz; } // step back for a clear throw
     let l = Math.hypot(gx, gz) || 1;
     gx /= l; gz /= l;
     // Keep some distance from the others so that a crowd spreads out.
@@ -226,7 +247,7 @@ export class Horde {
   private tryAttack(z: ZombieChar, p: PlayerChar, td: number) {
     const { room } = this;
     if (td < 5 && this.canHit(z, p, 0)) z.attack = "melee";
-    else if (z.kind === Kind.Thrower && td > 4 && (room.tick + z.id) % 12 === 0 && this.aimThrow(z, p)) z.attack = "throw";
+    else if ((z.kind === Kind.Thrower ? td > 4 : z.denied > DENIED) && (room.tick + z.id) % 12 === 0 && this.aimThrow(z, p)) z.attack = "throw";
     else return;
     z.mode = "windup"; z.target = p.id;
     z.until = room.tick + sec(z.attack === "throw" ? 0.5 : z.kind === Kind.Brute ? 0.55 : 0.35);
@@ -238,7 +259,11 @@ export class Horde {
   /** Launch velocity that meets the moving player, if the view is clear. */
   private aimThrow(z: ZombieChar, p: PlayerChar): V3 | null {
     const a = this.hand(z), c = { x: p.s.x, y: p.s.y + 1, z: p.s.z };
-    if (!this.room.sight(a, c)) return null;
+    if (!this.room.sight(a, c)) {
+      if (z.denied <= DENIED) return null;
+      const v = lob(a, c, THROW_SPEED, true); // over the edge that hides them
+      return v && this.arcClear(a, v, c) ? v : null;
+    }
     let v = lob(a, c, THROW_SPEED);
     for (let i = 0; i < 2 && v; i++) {
       const t = Math.hypot(c.x - a.x, c.z - a.z) / Math.hypot(v.x, v.z);
@@ -246,8 +271,19 @@ export class Horde {
     }
     return v;
   }
+  /** Does a ball thrown like this come down at c before it hits anything? */
+  private arcClear(a: V3, v: V3, c: V3): boolean {
+    const T = Math.hypot(c.x - a.x, c.z - a.z) / Math.hypot(v.x, v.z), n = Math.ceil(T / 0.06);
+    let p = a;
+    for (let i = 1; i <= n; i++) {
+      const t = (T * i) / n, q = { x: a.x + v.x * t, y: a.y + v.y * t - 0.5 * GRAVITY * t * t, z: a.z + v.z * t };
+      if (traceWorld(this.room.sim, p, q)) return Math.hypot(q.x - c.x, q.y - c.y, q.z - c.z) < 1.2;
+      p = q;
+    }
+    return true;
+  }
   private strike(z: ZombieChar, p: PlayerChar) {
-    const { room } = this, dmg = KINDS[z.kind].damage;
+    const { room } = this, dmg = z.attack === "throw" && z.kind !== Kind.Thrower ? 12 : KINDS[z.kind].damage;
     if (z.attack === "throw") {
       const v = this.aimThrow(z, p);
       if (!v) return;

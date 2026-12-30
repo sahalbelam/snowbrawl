@@ -6,6 +6,12 @@ One PC hosts, everyone else only needs a browser. Nothing is loaded from the int
 - **Free for all**: first to 25 kills, 10 minutes.
 - **Zombie waves**: one team, each wave is bigger. Fallen players return when the wave is cleared; if everyone falls, it is over.
 
+Three arenas, each 112 x 112 m. Pick one in the lobby; it is shown live behind the menu.
+
+- **Frost Yard**: frozen pond and river, watchtower, cabins, ski jump, ice tunnel.
+- **Lost Jungle**: overgrown temple, streams and bridges, linked tree houses, ruins.
+- **Neon District**: a rainy city at night with shops, a car park, roofs and skybridges.
+
 ## Play
 
 ```sh
@@ -13,6 +19,9 @@ bun install        # once, needs internet
 bun run build      # builds the page into out/
 bun run start      # prints the address for the other PCs, e.g. http://192.168.1.15:3000
 ```
+
+On a laptop with two GPUs, let the browser use the fast one (Linux: start Chrome with
+`__NV_PRIME_RENDER_OFFLOAD=1 __GLX_VENDOR_LIBRARY_NAME=nvidia google-chrome`), or lower Graphics in the Esc menu.
 
 Up to 16 players per match, several matches at once. Another port: `PORT=8080 bun run start`.
 If other PCs cannot connect, open the port on the host: `sudo ufw allow 3000/tcp`.
@@ -42,8 +51,14 @@ WASD move, Space jump, Shift sprint, left mouse fire, right mouse aim, R reload,
 - Crates, barrels, ice balls and grenades are rigid bodies (Rapier). Collisions with players exchange momentum.
 - One gravity for everything: 15 m/s², chosen for a snappier feel than real-world 9.81.
 
-Tuning values: `game/shared/constants.ts`, `weapons.ts`, `map.ts`, and `KINDS` (zombies) in `types.ts`.
+Tuning values: `game/shared/constants.ts`, `weapons.ts`, `maps/`, and `KINDS` (zombies) in `types.ts`.
 Server and browser share these files, so rebuild and restart after a change.
+
+### Adding a map
+
+1. Describe it in `game/shared/maps/<id>.ts` with the helpers from `game/shared/map.ts`, and add it to `maps/index.ts` and `MapId`.
+2. Give it a look in `game/client/render/themes/<id>.ts` (light, fog, textures, scenery) and add it to `themes/index.ts`.
+3. `MAP=<id> bun test tests/maps.test.ts` checks spawns, pads, props, escapes and zombie paths.
 
 ## Development
 

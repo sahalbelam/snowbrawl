@@ -1,7 +1,7 @@
 // Character movement: a swept capsule with real momentum. Runs on the server for everyone and,
 // with identical code and inputs, in the browser to predict the local player.
 import { GRAVITY, JUMP_SPEED, MIN_GROUND_Y, STEP_HEIGHT } from "./constants";
-import { MATS, PADS, type Mat } from "./map";
+import { MATS, type Mat } from "./map";
 import type { V3 } from "./types";
 import { ID_QUAT, RAPIER, SOLID, type SimWorld } from "./world";
 
@@ -139,7 +139,7 @@ export function moveCharacter(s: MoveState, wishX: number, wishZ: number, speed:
     gbody?.push?.(g!.p, { x: 0, y: -d.mass * JUMP_SPEED, z: 0 });
     s.air = COYOTE + 1; walking = false;
   } else if (g) {
-    for (const p of PADS)
+    for (const p of sim.map.pads)
       if (Math.abs(s.y - p.pos.y) < 0.4 && Math.hypot(s.x - p.pos.x, s.z - p.pos.z) < p.r) {
         s.vx = p.vel.x; s.vy = p.vel.y; s.vz = p.vel.z; s.air = COYOTE + 1; walking = false; out.pad = true;
       }

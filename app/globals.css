@@ -22,13 +22,13 @@ ul, ol { list-style: none; padding: 0; }
 
 /* Lobby */
 .lobby { position: absolute; inset: 0; overflow: auto; padding: clamp(18px, 4vh, 48px) clamp(18px, 4vw, 64px); display: grid; gap: 18px;
-  grid-template: "head head head" auto "me rooms help" minmax(0, auto) / minmax(290px, 360px) minmax(320px, 1fr) minmax(280px, 340px); align-content: center;
+  grid-template: "head head head" auto "me rooms help" auto / minmax(290px, 360px) minmax(320px, 1fr) minmax(280px, 340px); align-content: safe center;
   background: linear-gradient(90deg, rgb(13 27 51 / 0.72), rgb(13 27 51 / 0.12) 60%, rgb(13 27 51 / 0.45)); }
 .lobby header { grid-area: head; display: flex; align-items: end; gap: 22px; flex-wrap: wrap; }
 .me { grid-area: me; } .rooms { grid-area: rooms; } .help { grid-area: help; }
 .link { color: #ffd9c2; background: var(--panel); border-radius: 99px; padding: 3px 14px; margin-bottom: 4px; font-weight: 700; } .link.ok { color: var(--good); }
 .link::before { content: ""; display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: currentColor; margin-right: 8px; }
-.me-row { display: flex; gap: 16px; align-items: center; margin-bottom: 22px; }
+.me-row { display: flex; gap: 16px; align-items: center; margin-bottom: 18px; }
 .me-row > div { flex: 1; min-width: 0; }
 .avatar { width: 66px; fill: var(--snow); flex: none; }
 .field span { display: block; font-size: 0.85rem; color: var(--mist); margin-bottom: 4px; }
@@ -36,7 +36,12 @@ ul, ol { list-style: none; padding: 0; }
 .colors { display: flex; gap: 7px; margin-top: 12px; }
 .colors button { width: 22px; height: 22px; border-radius: 50%; }
 .colors button[aria-checked="true"] { box-shadow: 0 0 0 2px var(--ink), 0 0 0 4px var(--snow); }
-.mode { display: block; width: 100%; text-align: left; padding: 14px 16px; border-radius: 10px; margin-top: 10px; color: var(--ink); transition: transform 0.12s; }
+.maps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.map { padding: 8px 6px 6px; border-radius: 8px; background: rgb(255 255 255 / 0.06); border-top: 5px solid var(--map); font-weight: 800; line-height: 1.15; }
+.map:hover { background: rgb(255 255 255 / 0.12); } .map[aria-checked="true"] { background: var(--snow); color: var(--ink); }
+.map-blurb { margin: 6px 0 16px; font-size: 0.85rem; color: var(--mist); }
+.map.frost { --map: #66c7ff; } .map.jungle { --map: #58c26a; } .map.city { --map: #ff5fc4; }
+.mode { display: block; width: 100%; text-align: left; padding: 10px 14px; border-radius: 10px; margin-top: 8px; color: var(--ink); transition: transform 0.12s; }
 .mode strong { display: block; font-size: 1.3rem; font-weight: 900; letter-spacing: -0.02em; }
 .mode span { font-size: 0.9rem; font-weight: 600; }
 .mode.ffa { background: var(--hot); } .mode.zed { background: #9be36f; }
@@ -113,6 +118,7 @@ td { border-top: 1px solid var(--line); font-weight: 700; } td i { display: inli
 .chat { position: absolute; left: 20px; bottom: 112px; width: min(400px, 40vw); display: grid; gap: 8px; } .chat li { font-size: 0.95rem; overflow-wrap: anywhere; justify-self: start; background: var(--panel); border-radius: 6px; padding: 3px 10px; margin-top: 4px; } .chat b { margin-right: 8px; }
 .chat input { pointer-events: auto; width: 100%; background: var(--panel); border: 1px solid var(--ice); border-radius: 8px; padding: 8px 12px; }
 
+@media (max-height: 660px) { .mode { padding: 6px 14px; } .me-row { margin-bottom: 12px; } .map-blurb { margin-bottom: 10px; } }
 @media (max-width: 1080px) { .lobby { grid-template: "head" auto "me" auto "rooms" auto "help" auto / minmax(0, 1fr); align-content: start; } }
 @media (max-width: 700px) { .menu { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); } }
 @media (prefers-reduced-motion: reduce) { .banner, .feed li, .mode { animation-name: fade-none; transition: none; } }

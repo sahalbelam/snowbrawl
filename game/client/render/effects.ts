@@ -103,7 +103,10 @@ interface Tracer { on: boolean; b: Bullet; shooter: number; ox: number; oy: numb
 const MAX_TRACERS = 160, MAX_MARKS = 220, NUMS = 24;
 const IMPACT: Record<string, { c: string; mark: string | null; sparks: boolean }> = {
   snow: { c: "#ffffff", mark: "#a9c6ee", sparks: false }, ice: { c: "#c9f5ff", mark: "#e9fdff", sparks: true }, stone: { c: "#b9c3e0", mark: "#4b5680", sparks: true },
-  wood: { c: "#d08a4c", mark: "#5a3018", sparks: false }, metal: { c: "#ffd45e", mark: "#27314f", sparks: true }, clip: { c: "#fff", mark: null, sparks: false },
+  wood: { c: "#d08a4c", mark: "#5a3018", sparks: false }, metal: { c: "#ffd45e", mark: "#27314f", sparks: true }, grass: { c: "#7fc25a", mark: "#5b4a2e", sparks: false }, dirt: { c: "#a9794a", mark: "#5b3d22", sparks: false }, mud: { c: "#7d5b3c", mark: "#4a3322", sparks: false },
+  water: { c: "#bdeeff", mark: null, sparks: false }, bark: { c: "#a8784a", mark: "#4a2c18", sparks: false }, leaves: { c: "#6fb04e", mark: "#3f5a24", sparks: false },
+  asphalt: { c: "#8d93ab", mark: "#23283c", sparks: true }, concrete: { c: "#c3c8d8", mark: "#4a5068", sparks: true }, brick: { c: "#d9826a", mark: "#5b2a26", sparks: true },
+  glass: { c: "#d6f6ff", mark: "#eafcff", sparks: true }, clip: { c: "#fff", mark: null, sparks: false },
 };
 
 export class Effects {
@@ -118,7 +121,7 @@ export class Effects {
   private junk: { dispose(): void }[] = [];
   shake = 0;
 
-  constructor(private sim: SimWorld) {
+  constructor(public sim: SimWorld) {
     const rock = new THREE.IcosahedronGeometry(0.5, 0), ball = cloudGeometry();
     const cm = toon({ emissive: "#ffffff", emissiveIntensity: 0.05 }), sm = new THREE.MeshBasicMaterial(), pm = toon({ emissive: "#ffffff", emissiveIntensity: 0.12 }), ph = outlineMaterial(INK, 1);
     this.chunks = new Chunks(700, rock, cm); this.sparks = new Chunks(300, rock, sm); this.puffs = new Puffs(150, ball, pm, ph);

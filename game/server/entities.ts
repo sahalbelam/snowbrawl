@@ -80,6 +80,7 @@ export class ZombieChar extends Char {
   jump = false;
   detourUntil = 0; dx = 0; dz = 0;
   navOnlyUntil = 0;
+  denied = 0; // thinking steps in a row at the end of the path without getting at the target
   px: number; pz: number; checkAt: number; stuck = 0;
   best = Infinity; bestAt: number; // closest it has come to its target, for the relocation safety net
   constructor(id: number, kind: number, sim: SimWorld, pos: V3, tick: number, rise: number, hpScale: number) {

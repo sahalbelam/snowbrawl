@@ -1,9 +1,10 @@
 // The seams between the client modules. Rendering and audio know nothing about the network;
 // the engine knows nothing about three.js; the React UI only sees the HUD store.
 import type { GameEvent, GameInfo, Mode, Quat, RoomInfo, RosterEntry, V3 } from "../shared/types";
+import type { MapId } from "../shared/map";
 import type { Shot } from "../shared/player";
 
-export interface Settings { sensitivity: number; fov: number; volume: number; quality: "low" | "medium" | "high"; name: string; color: string }
+export interface Settings { sensitivity: number; fov: number; volume: number; quality: "low" | "medium" | "high"; name: string; color: string; map: MapId }
 
 /** Another character this frame, already interpolated. Feet position. */
 export interface CharView {
@@ -28,11 +29,13 @@ export interface FrameView {
   };
   chars: CharView[]; // excludes the local player while alive
   props: PropView[];
-  pickups: boolean[]; // same order as PICKUPS
+  pickups: boolean[]; // same order as the map's pickups
 }
 
 /** Implemented by game/client/render/index.ts as `class GameRenderer implements IRenderer`; constructor(canvas, settings). */
 export interface IRenderer {
+  /** Load an arena (does nothing if it is already shown). Clears characters, props and effects. */
+  setMap(id: MapId): void;
   /** Draws one frame. Also steps effects, debris physics, snowfall, camera shake. */
   frame(v: FrameView): void;
   applySettings(s: Settings): void;
@@ -52,7 +55,7 @@ export interface IRenderer {
 
 export type Sfx =
   | "shot0" | "shot1" | "shot2" | "shot3" | "dry" | "reload" | "switch" | "hit" | "headshot" | "kill" | "hurt" | "explosion" | "throw"
-  | "jump" | "land" | "step" | "stepIce" | "pickup" | "zombie" | "swing" | "splat" | "wave" | "waveClear" | "death" | "pad" | "impact" | "win" | "ui";
+  | "jump" | "land" | "step" | "stepIce" | "stepSoft" | "stepHard" | "stepWater" | "pickup" | "zombie" | "swing" | "splat" | "wave" | "waveClear" | "death" | "pad" | "impact" | "win" | "ui";
 /** Implemented by game/client/audio.ts as `class GameAudio implements IAudio`. Everything is synthesized, no files. */
 export interface IAudio {
   unlock(): void; // call from a user gesture
@@ -67,6 +70,7 @@ export interface HudState {
   screen: "connecting" | "lobby" | "game";
   connected: boolean;
   lan: string[]; rooms: RoomInfo[]; error: string;
+  map: MapId; // the arena that is loaded
   room: RoomInfo | null; mode: Mode; you: number;
   locked: boolean; // pointer lock active
   alive: boolean; respawnIn: number; spectating: string;

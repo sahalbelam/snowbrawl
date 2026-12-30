@@ -1,3 +1,5 @@
+import type { MapId } from "./map";
+
 export type V3 = { x: number; y: number; z: number };
 export type Quat = { x: number; y: number; z: number; w: number };
 export type Mode = "ffa" | "zombies";
@@ -60,7 +62,7 @@ export interface GameInfo {
   winner: string; // "" unless phase is over
   bestWave: number;
 }
-export interface RoomInfo { id: string; name: string; mode: Mode; players: number; max: number; wave: number }
+export interface RoomInfo { id: string; name: string; mode: Mode; map: MapId; players: number; max: number; wave: number }
 
 /** Things that happen once. tuples are [x,y,z]. */
 export type T3 = [number, number, number];
@@ -84,7 +86,7 @@ export type GameEvent =
 
 export type ClientMsg =
   | { t: "hello"; name: string; color: string }
-  | { t: "create"; name: string; mode: Mode }
+  | { t: "create"; name: string; mode: Mode; map: MapId }
   | { t: "join"; id: string }
   | { t: "leave" }
   | { t: "chat"; text: string }

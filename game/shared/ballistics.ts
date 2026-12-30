@@ -29,9 +29,35 @@ export interface WorldHit { t: number; p: V3; n: V3; mat: Mat; collider: RAPIER.
 export function traceWorld(sim: SimWorld, a: V3, b: V3): WorldHit | null {
   const d = { x: b.x - a.x, y: b.y - a.y, z: b.z - a.z };
   const h = sim.world.castRayAndGetNormal(new RAPIER.Ray(a, d), 1, true, undefined, BULLET);
-  if (!h) return null;
-  const t = h.timeOfImpact;
-  return { t, p: { x: a.x + d.x * t, y: a.y + d.y * t, z: a.z + d.z * t }, n: h.normal, mat: sim.matOf(h.collider.handle), collider: h.collider };
+  let t = h ? h.timeOfImpact : Infinity, best: WorldHit | null = null;
+  // Rapier's cylinder ray cast misses about one ray in several thousand: check those exactly.
+  for (const c of sim.cylinders) {
+    const k = segCylinder(a.x - c.x, a.y - c.y, a.z - c.z, d.x, d.y, d.z, c.r, c.hh);
+    if (k >= t - 1e-5) continue;
+    t = k;
+    const p = { x: a.x + d.x * t, y: a.y + d.y * t, z: a.z + d.z * t }, side = c.hh - Math.abs(p.y - c.y) > 1e-4;
+    best = { t, p, n: side ? { x: (p.x - c.x) / c.r, y: 0, z: (p.z - c.z) / c.r } : { x: 0, y: Math.sign(p.y - c.y), z: 0 }, mat: c.mat, collider: c.collider };
+  }
+  if (best) return best;
+  return h && { t, p: { x: a.x + d.x * t, y: a.y + d.y * t, z: a.z + d.z * t }, n: h.normal, mat: sim.matOf(h.collider.handle), collider: h.collider };
+}
+
+/** Where a segment enters an upright cylinder at the origin, 0..1, or Infinity. A start inside is left to Rapier. */
+function segCylinder(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, r: number, hh: number): number {
+  const a = dx * dx + dz * dz, b = ox * dx + oz * dz, c = ox * ox + oz * oz - r * r;
+  if (c > 0 && b >= 0) return Infinity; // moving away from the axis
+  let t0 = -Infinity, t1 = Infinity;
+  if (a > 1e-12) {
+    const disc = b * b - a * c;
+    if (disc < 0) return Infinity;
+    const q = Math.sqrt(disc);
+    t0 = (-b - q) / a; t1 = (-b + q) / a;
+  } else if (c > 0) return Infinity;
+  if (Math.abs(dy) > 1e-12) {
+    const u = (-hh - oy) / dy, w = (hh - oy) / dy;
+    t0 = Math.max(t0, Math.min(u, w)); t1 = Math.min(t1, Math.max(u, w));
+  } else if (Math.abs(oy) > hh) return Infinity;
+  return t0 <= t1 && t0 >= 0 && t0 <= 1 ? t0 : Infinity;
 }
 
 function segSphere(ox: number, oy: number, oz: number, dx: number, dy: number, dz: number, r: number): number {

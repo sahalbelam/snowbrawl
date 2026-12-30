@@ -1,7 +1,7 @@
 // Rapier world shared by server and client: static arena colliders, materials and prop bodies.
 import RAPIER from "@dimforge/rapier3d-compat";
 import { DT, GRAVITY, GRENADE_MASS, GRENADE_R } from "./constants";
-import { MATS, PIECES, type Mat, type Piece } from "./map";
+import { MATS, type GameMap, type Mat, type Piece } from "./map";
 import { PropKind, type Quat, type V3 } from "./types";
 
 export { RAPIER };
@@ -47,15 +47,18 @@ function pieceDesc(p: Piece): RAPIER.ColliderDesc {
 export class SimWorld {
   readonly world: RAPIER.World;
   private readonly mats = new Map<number, Mat>();
-  constructor() {
+  /** Upright static cylinders (trunks, columns, the pond) for the exact bullet test. */
+  readonly cylinders: { x: number; y: number; z: number; r: number; hh: number; mat: Mat; collider: RAPIER.Collider }[] = [];
+  constructor(readonly map: GameMap) {
     this.world = new RAPIER.World({ x: 0, y: -GRAVITY, z: 0 });
     this.world.timestep = DT;
-    for (const p of PIECES) {
+    for (const p of map.pieces) {
       const m = MATS[p.mat];
       const c = this.world.createCollider(
         pieceDesc(p).setTranslation(p.pos.x, p.pos.y, p.pos.z).setFriction(m.friction).setRestitution(m.restitution)
           .setCollisionGroups(p.mat === "clip" ? groups(G.Clip, 0xffff) : groups(G.Static, 0xffff)));
       this.mats.set(c.handle, p.mat);
+      if (p.s === "cyl" && p.mat !== "clip") this.cylinders.push({ ...p.pos, r: p.r, hh: p.hh, mat: p.mat, collider: c });
     }
     this.world.step();
   }

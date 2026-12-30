@@ -1,10 +1,11 @@
 // Player settings, persisted in localStorage. Safe to import during prerendering.
 import { useSyncExternalStore } from "react";
 import { PLAYER_COLORS } from "../shared/constants";
+import { isMapId } from "../shared/maps";
 import type { Settings } from "./contract";
 
 const KEY = "snowbrawl.settings";
-const DEFAULTS: Settings = { sensitivity: 1, fov: 74, volume: 0.7, quality: "high", name: "", color: PLAYER_COLORS[1] };
+const DEFAULTS: Settings = { sensitivity: 1, fov: 74, volume: 0.7, quality: "high", name: "", color: PLAYER_COLORS[1], map: "frost" };
 let current: Settings = DEFAULTS;
 let loaded = false;
 const subs = new Set<() => void>();
@@ -26,6 +27,7 @@ export function loadSettings(): Settings {
     quality: raw.quality === "low" || raw.quality === "medium" ? raw.quality : "high",
     name: typeof raw.name === "string" && raw.name.trim() ? raw.name.slice(0, 16) : pick(words) + Math.floor(10 + Math.random() * 90),
     color: typeof raw.color === "string" && PLAYER_COLORS.includes(raw.color) ? raw.color : pick(PLAYER_COLORS),
+    map: isMapId(raw.map) ? raw.map : "frost",
   };
   save();
   return current;

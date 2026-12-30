@@ -53,7 +53,7 @@ export class Props {
   private models = new Map<number, BuiltModel>();
   private solid = toon({ vertexColors: true }); private ink = outlineMaterial(INK, 1); private glow = new THREE.MeshBasicMaterial({ vertexColors: true });
   private map = new Map<number, PropObj>(); private frame = 0;
-  constructor(private sim: SimWorld) {
+  constructor(public sim: SimWorld) {
     const d = PROPS;
     this.models.set(PropKind.Crate, crate(d[PropKind.Crate].hx)); this.models.set(PropKind.SmallCrate, crate(d[PropKind.SmallCrate].hx));
     this.models.set(PropKind.MetalCrate, metalCrate(d[PropKind.MetalCrate].hx)); this.models.set(PropKind.Barrel, barrel(d[PropKind.Barrel].hx, d[PropKind.Barrel].hy));
@@ -94,7 +94,7 @@ const MAX_BALLS = 56, LIFE = 6, MELT = 1.6;
 export class Corpses {
   readonly root = new THREE.Group();
   private balls: Ball[] = [];
-  constructor(private sim: SimWorld, private assets: CharAssets, private fx: Effects) {}
+  constructor(public sim: SimWorld, private assets: CharAssets, private fx: Effects) {}
   spawn(e: Extract<GameEvent, { k: "death" }>, color: string) {
     const k = KINDS[e.kind], sc = k.scale, skin = this.assets.skin(e.kind, color), [x, y, z] = e.p;
     const vx = e.v[0], vy = e.v[1], vz = e.v[2];

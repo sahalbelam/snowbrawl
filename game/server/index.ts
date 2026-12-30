@@ -9,6 +9,8 @@ import type { ClientMsg, RoomInfo, ServerMsg } from "../shared/types";
 import { initPhysics } from "../shared/world";
 import type { Client } from "./entities";
 import { getNav } from "./nav";
+import type { MapId } from "../shared/map";
+import { MAPS, MAP_IDS, isMapId } from "../shared/maps";
 import { Room } from "./room";
 
 const STEP_MS = 1000 / TICK_RATE;
@@ -47,7 +49,7 @@ export interface GameServer { port: number; rooms: Map<string, Room>; stop(): vo
 
 export async function startServer(opts: { port: number; staticDir: string; dev?: boolean; hostname?: string }): Promise<GameServer> {
   await initPhysics();
-  getNav();
+  for (const id of MAP_IDS) getNav(MAPS[id]); // about half a second each, before anyone can connect
 
   const conns = new Map<number, Conn>(), rooms = new Map<string, Room>();
   let nextId = 1, nextRoom = 1, listDirty = false;
@@ -98,8 +100,8 @@ export async function startServer(opts: { port: number; staticDir: string; dev?:
   const schedule = (at: number) => { if (at !== Infinity && !timer && !stopped) timer = setTimeout(loop, Math.max(0, Math.floor(at - performance.now()))); };
   const flushList = setInterval(() => { if (listDirty) { listDirty = false; pushRooms(); } }, 200);
 
-  const createRoom = (name: string, mode: "ffa" | "zombies") => {
-    const r = new Room(String(nextRoom++), name, mode, () => { listDirty = true; });
+  const createRoom = (name: string, mode: "ffa" | "zombies", map: MapId) => {
+    const r = new Room(String(nextRoom++), name, mode, map, () => { listDirty = true; });
     rooms.set(r.id, r);
     clocks.set(r, performance.now() + STEP_MS);
     schedule(performance.now());
@@ -120,7 +122,7 @@ export async function startServer(opts: { port: number; staticDir: string; dev?:
       case "create":
         if (rooms.size >= MAX_ROOMS) return c.send({ t: "error", msg: "Too many matches are running already." });
         if (m.mode !== "ffa" && m.mode !== "zombies") return;
-        enter(c, createRoom(clean(m.name, 24) || `${c.name || "Snowman"}'s match`, m.mode));
+        enter(c, createRoom(clean(m.name, 24) || `${c.name || "Snowman"}'s match`, m.mode, isMapId(m.map) ? m.map : "frost"));
         break;
       case "join": {
         const r = rooms.get(String(m.id));
